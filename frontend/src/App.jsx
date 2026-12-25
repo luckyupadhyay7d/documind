@@ -222,7 +222,7 @@ export default function App() {
             {!sidebarOpen && <button className="icon-button" onClick={() => setSidebarOpen(true)} title="Open sidebar"><PanelLeftClose size={18} /></button>}
             <div><div className="page-title">PDF Assistant</div><div className="page-subtitle">Your documents, understood</div></div>
           </div>
-          <div className="topbar-right"><span className="model-pill"><span /> Gemini · Spring AI</span></div>
+          <div className="topbar-right"><span className="model-pill"><span /> AI · Spring AI</span></div>
         </header>
 
         <div className="content-wrap">
