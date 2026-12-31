@@ -43,6 +43,9 @@ jobs:
       - name: Build React application
         run: npm run build
 
+      - name: Check runner public IP
+        run: curl -fsS https://api.ipify.org && echo
+
       - name: Deploy Frontend to OCI
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
