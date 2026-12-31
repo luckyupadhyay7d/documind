@@ -1,5 +1,9 @@
 # DocuMind – AI-Powered PDF Question Answering System
 
+**Live demo:** [Open DocuMind](http://130.210.43.243/)
+
+> This is a personal portfolio demo served over HTTP. Use sample or non-sensitive PDFs only. Availability depends on the cloud instance and external AI services.
+
 DocuMind is a full-stack AI-powered PDF question-answering application built using React, Java Spring Boot and Spring AI.
 
 It allows users to upload PDF documents and ask questions in natural language. The application uses Retrieval-Augmented Generation (RAG) to retrieve relevant information from uploaded documents and generate context-aware answers.
@@ -25,7 +29,7 @@ DocuMind also supports a hybrid answering approach: when relevant information is
 
 ### Backend
 - Java 21
-- Spring Boot
+- Spring Boot 4.2.0
 - Spring AI
 - Spring Web
 - Spring Data Redis
@@ -52,59 +56,37 @@ DocuMind also supports a hybrid answering approach: when relevant information is
 - H2 – In-memory JDBC session storage
 - SimpleVectorStore – In-memory vector storage
 
+### Cloud and DevOps
+
+- Oracle Cloud Infrastructure (OCI) – Ubuntu compute instance
+- Nginx – static frontend hosting and API reverse proxy
+- Linux systemd – backend service lifecycle management
+- GitHub Actions – independent frontend and backend CI/CD workflows
+- SSH, SCP and rsync – automated remote deployment
+- Spring Boot Actuator – local health monitoring and readiness/liveness probes
+
 ## System Architecture
 
-```text
-                    USER
-                      |
-                      v
-                REACT FRONTEND
-                      |
-             --------------------
-             |                  |
-             v                  v
-          PDF UPLOAD         CHAT QUERY
-             |                  |
-             v                  v
-                 SPRING BOOT
-                  REST APIs
-                      |
-          --------------------------
-          |                        |
-          v                        v
-    DOCUMENT SERVICE           CHAT SERVICE
-          |                        |
-          v                        v
-   PDF TEXT EXTRACTION       REDIS CACHE CHECK
-          |                        |
-          v                 ----------------
-    TOKEN TEXT SPLITTER      |              |
-          |                CACHE HIT     CACHE MISS
-          v                  |              |
-   GEMINI EMBEDDINGS          |              v
-          |                  |       VECTOR SIMILARITY
-          v                  |          SEARCH
-     VECTOR STORE             |              |
-          |                  |              |
-          |                  -----------    |
-          |                            |    |
-          |                            v    v
-          |                       RETRIEVED CONTEXT
-          |                            |
-          |                            v
-          |                     CHAT MODEL
-          |                   NVIDIA / GEMINI
-          |                            |
-          |                            v
-          |                     HYBRID RAG PROMPT
-          |                            |
-          |                            v
-          |                     GENERATED ANSWER
-          |                            |
-          -----------------------------|
-                                       |
-                                       v
-                                REACT FRONTEND
+```mermaid
+flowchart TD
+    U[User] --> UI[React / Vite frontend]
+    UI -->|PDF upload| D[Spring Boot document API]
+    UI -->|Question| C[Spring Boot chat API]
+    D --> P[PDF text extraction]
+    P --> T[Token-based chunking]
+    T --> E[Google Gemini Embeddings]
+    E --> V[(SimpleVectorStore)]
+    C --> R{Redis context cache}
+    R -->|Hit| CT[Retrieved context]
+    R -->|Miss or unavailable| S[Document-filtered similarity search]
+    S --> V
+    S --> CT
+    C --> M[(H2 JDBC conversation memory)]
+    CT --> H[Hybrid RAG prompt]
+    M --> H
+    H --> L[NVIDIA Nemotron or Google Gemini]
+    L --> A[Generated answer]
+    A --> UI
 ```
 
 ## How RAG Works in DocuMind
@@ -245,6 +227,8 @@ documind/
 │   ├── package-lock.json
 │   └── vite.config.js
 │
+├── .github/
+│   └── workflows/
 ├── .gitignore
 └── README.md
 ```
@@ -271,9 +255,106 @@ export NVIDIA_API_KEY="your_nvidia_api_key"
 
 Gemini API key is used for embeddings. The selected chat provider depends on the active Spring profile.
 
-## Run the Backend
+## Run Locally
 
-Open Git Bash:
+### 1. Start the backend
+
+Make sure Redis is running and the required API keys are available in your terminal session. From the repository root, using Git Bash:
 
 ```bash
-cd
+cd backend
+./mvnw spring-boot:run -Dspring-boot.run.profiles=nvidia
+```
+
+For the Gemini chat profile, replace `nvidia` with `gemini`. Gemini credentials are still required for the embedding model.
+
+The backend listens on `http://localhost:8080`.
+
+### 2. Start the frontend
+
+Open a second terminal from the repository root:
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite. Local API calls default to `http://localhost:8080`. For a custom backend location, set `VITE_API_BASE_URL` in a local frontend environment file.
+
+### 3. Try DocuMind
+
+Upload a sample PDF, ask a question about its content, and then ask a follow-up question in the same conversation. Try a question unrelated to the PDF to see the labelled general-knowledge fallback.
+
+## Cloud Deployment
+
+The application is deployed on an Ubuntu compute instance in Oracle Cloud Infrastructure.
+
+```mermaid
+flowchart TD
+    U[Browser] --> N[Nginx reverse proxy]
+    N -->|Static assets| F[React production build]
+    N -->|/api/| B[Spring Boot - port 8080]
+    B --> R[(Redis)]
+    B --> H[(H2 / in-memory)]
+    B --> V[(SimpleVectorStore)]
+    B --> AI[External AI providers]
+```
+
+- Nginx serves the compiled React assets and proxies API requests to the backend.
+- The Spring Boot executable JAR runs as a systemd-managed Linux service.
+- Backend runtime credentials are supplied through external environment configuration, not committed to the repository.
+- The production React build uses same-origin relative API requests, while development defaults to localhost.
+- Nginx is configured for document upload size limits and longer-running AI requests.
+
+## CI/CD with GitHub Actions
+
+Separate frontend and backend workflows automate application delivery on relevant changes to the main branch.
+
+| Backend pipeline | Frontend pipeline |
+| --- | --- |
+| Maven dependency caching | npm dependency caching |
+| Build and configured test execution | Dependency installation and React production build |
+| Backup previous JAR | Deploy static assets with rsync |
+| Deploy JAR using SCP | Verify frontend availability |
+| Restart systemd service and verify deployment | Serve new production build through Nginx |
+
+Both deployment workflows use SSH key-based authentication, SSH host verification, GitHub Actions Secrets and path-based triggers. Deployment concurrency control is configured. Backend rollback logic is configured, but deliberate failure-and-recovery testing remains pending.
+
+```mermaid
+flowchart TD
+    G[Push to main] --> W{Changed paths}
+    W -->|Backend| B[Maven build and tests]
+    W -->|Frontend| F[npm production build]
+    B --> D[Backup and SCP deployment]
+    D --> S[systemd restart and verification]
+    F --> R[rsync deployment and HTTP verification]
+    S --> O[OCI Ubuntu]
+    R --> O
+```
+
+## Health Monitoring
+
+Spring Boot Actuator has been added and successfully tested locally:
+
+```bash
+curl http://localhost:8080/actuator/health
+curl http://localhost:8080/actuator/health/liveness
+curl http://localhost:8080/actuator/health/readiness
+```
+
+A successful overall health response includes `"status": "UP"`. Actuator health endpoints provide application health information; they do not replace functional PDF upload and AI answer testing. Production Actuator verification and integration into the deployment health-check/rollback process remain to be confirmed.
+
+## Testing and Current Limitations
+
+- PDF upload and document-based AI question answering have been tested on the deployed application.
+- Both GitHub Actions deployment pipelines have executed successfully.
+- `SimpleVectorStore` and H2 are in-memory in the current implementation: uploaded document embeddings and conversation sessions do not survive a backend restart.
+- Redis caches retrieved context for 30 minutes; the AI model still generates the answer.
+- General-knowledge fallback is explicitly labelled and does not perform a live web search.
+- The demo relies on external AI provider availability and quotas; AI outputs may contain errors.
+- Use non-sensitive sample files. The current public demo uses HTTP; production HTTPS, further SSH access hardening and full rollback failure testing are future improvements.
+
+---
+
+**Author:** Lucky Upadhyay
