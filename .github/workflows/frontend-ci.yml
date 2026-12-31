@@ -1,5 +1,4 @@
-
-name: Frontend CI
+name: Frontend CI/CD
 
 on:
   push:
@@ -14,9 +13,13 @@ on:
       - "frontend/**"
       - ".github/workflows/frontend-ci.yml"
 
+concurrency:
+  group: frontend-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Build React Frontend
+    name: Build and Deploy React Frontend
     runs-on: ubuntu-latest
 
     defaults:
@@ -39,3 +42,41 @@ jobs:
 
       - name: Build React application
         run: npm run build
+
+      - name: Deploy Frontend to OCI
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+        run: |
+          set -e
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$OCI_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+          test -f dist/index.html
+
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -i ~/.ssh/deploy_key "$OCI_USER@$OCI_HOST" \
+            'mkdir -p /home/ubuntu/frontend-deploy'
+
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -i ~/.ssh/deploy_key -r dist/. \
+            "$OCI_USER@$OCI_HOST:/home/ubuntu/frontend-deploy/"
+
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -i ~/.ssh/deploy_key "$OCI_USER@$OCI_HOST" '
+            set -e
+
+            sudo -n rsync -a \
+              /home/ubuntu/frontend-deploy/ /var/www/documind/
+
+            curl -fsS http://127.0.0.1/ > /dev/null
+
+            echo "Frontend deployment successful"
+          '

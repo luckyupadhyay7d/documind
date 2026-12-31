@@ -1,5 +1,4 @@
-
-name: Backend CI
+name: Backend CI/CD
 
 on:
   push:
@@ -14,9 +13,13 @@ on:
       - "backend/**"
       - ".github/workflows/backend-ci.yml"
 
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-and-test:
-    name: Build and Test Spring Boot Backend
+    name: Build, Test and Deploy Spring Boot Backend
     runs-on: ubuntu-latest
 
     defaults:
@@ -39,3 +42,53 @@ jobs:
 
       - name: Build and run tests
         run: ./mvnw clean verify
+
+      - name: Deploy Backend to OCI
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+        run: |
+          set -e
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$OCI_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$OCI_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -i ~/.ssh/deploy_key \
+            target/spring-ai-chat-0.0.1-SNAPSHOT.jar \
+            "$OCI_USER@$OCI_HOST:/home/ubuntu/app/app.jar.new"
+
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -i ~/.ssh/deploy_key "$OCI_USER@$OCI_HOST" '
+            set -e
+
+            cp /home/ubuntu/app/app.jar \
+              /home/ubuntu/documind-backups/app.jar.bak
+
+            mv /home/ubuntu/app/app.jar.new \
+              /home/ubuntu/app/app.jar
+
+            if sudo -n systemctl restart documind; then
+              for i in $(seq 1 30); do
+                if systemctl is-active --quiet documind &&
+                   curl -sS --max-time 3 -o /dev/null http://127.0.0.1:8080/; then
+                  echo "Backend deployment successful"
+                  exit 0
+                fi
+                sleep 3
+              done
+            fi
+
+            echo "Deployment failed. Restoring previous JAR."
+            cp /home/ubuntu/documind-backups/app.jar.bak \
+              /home/ubuntu/app/app.jar
+
+            sudo -n systemctl restart documind
+            exit 1
+          '
